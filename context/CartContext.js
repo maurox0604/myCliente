@@ -1,168 +1,184 @@
-import { createContext, useState, useEffect } from "react";
-import ListaHelados from "../screens/ListaHelados";
+// client/context/CartContext.js  (REEMPLAZA)
+// Cambios:
+//  - Se quitó `import ListaHelados` (era el origen de los "require cycle").
+//  - Totales (precio, cantidad) ahora se DERIVAN de `carts`; ya no hay efectos que los recalculen.
+//  - `cartsRef` evita pérdidas de datos cuando se toca muy rápido (típico en un POS).
+//  - Nuevo `adjustItem(base, delta)` para sumar/restar unidades de una línea.
+//  - addToCart/existCart/handleRemoveItem/clearCart/... mantienen su API.
+import {
+  createContext,
+  useState,
+  useRef,
+  useMemo,
+  useCallback,
+} from "react";
 
 export const CartContext = createContext();
 
-export const  CartProvider = ({children}) => {
-    const [carts, setCarts] = useState([]);
-    const [totalPrice, setTotalPrice] = useState(0);
-    const [cartItemCount, setCartItemCount] = useState(0);
-    const [cartItemCero, setCartItemCero] = useState(0);
-    const [updateHeladoCantidadFunc, setUpdateHeladoCantidadFunc] = useState(null);
-    const [fechaVentaManual, setFechaVentaManual] = useState(null);
+export const CartProvider = ({ children }) => {
+  const [carts, setCarts] = useState([]);
+  const cartsRef = useRef([]);
+  const [updateHeladoCantidadFunc, setUpdateHeladoCantidadFunc] =
+    useState(null);
+  const [fechaVentaManual, setFechaVentaManual] = useState(null);
 
+  const commit = useCallback((next) => {
+    cartsRef.current = next;
+    setCarts(next);
+  }, []);
 
+  // ── Totales derivados ──
+  const totalPrice = useMemo(
+    () =>
+      carts.reduce(
+        (t, i) => t + Number(i.precio) * Number(i.cantCompra),
+        0,
+      ),
+    [carts],
+  );
+  const cartItemCount = useMemo(
+    () => carts.reduce((t, i) => t + Number(i.cantCompra), 0),
+    [carts],
+  );
+  const cartItemCero = useMemo(
+    () =>
+      carts.reduce(
+        (t, i) => (i.cantidad === 0 ? t + Number(i.cantCompra) : t),
+        0,
+      ),
+    [carts],
+  );
 
-    const addToCart = (item) => {
-        console.log('Dentro de CardContext item: ', item);
-    
-        const itemIndex = carts.findIndex((cart) => cart.id === item.id);
-        let updatedCarts;
-        
-        if (itemIndex === -1) {
-            // Si el ítem no está en el carrito, lo añadimos
-            updatedCarts = [...carts, item];
-        } else {
-            // Si el ítem ya existe, actualizamos la cantidad
-
-            // IMPORTANTE:
-            // No se acumula aquí.
-            // La calculadora ya resolvió la cantidad final.
-            // El carrito solo sincroniza el estado.
-
-
-            updatedCarts = carts.map((cart) =>
-            cart.id === item.id
+  // Flujo original (Calculadora): `item.cantCompra` es el valor FINAL, no se acumula.
+  const addToCart = useCallback(
+    (item) => {
+      const current = cartsRef.current;
+      const idx = current.findIndex((c) => c.id === item.id);
+      const next =
+        idx === -1
+          ? [...current, item]
+          : current.map((c) =>
+              c.id === item.id
                 ? {
-                    ...cart,
-                    cantCompra: Number(item.cantCompra), // 🔒 valor final, no acumulado
-                    totVentaXhelado: Number(item.cantCompra) * Number(cart.precio),// calculo total por helado
-                }
-                : cart
+                    ...c,
+                    cantCompra: Number(item.cantCompra),
+                    totVentaXhelado:
+                      Number(item.cantCompra) * Number(c.precio),
+                    ...(item.cantQueda !== undefined && {
+                      cantQueda: item.cantQueda,
+                    }),
+                  }
+                : c,
             );
-        }
-        
-        // Actualizamos el estado del carrito
-        setCarts(updatedCarts);
-    
-        // Recalculamos la cantidad total de ítems
-        updateCartItemCount(updatedCarts);
-        console.log("🛒 CARTS:", updatedCarts);
-    };
+      commit(next);
+    },
+    [commit],
+  );
 
+  // Flujo POS: suma/resta unidades.
+  // base = { id, sabor, precio, icon, stock }  (stock = disponible ahora, solo se usa si la línea no existe)
+  // Devuelve el stock restante que debe reflejar el catálogo, o null si no hubo cambio.
+  const adjustItem = useCallback(
+    (base, delta) => {
+      const current = cartsRef.current;
+      const line = current.find((c) => c.id === base.id);
+      const total = line
+        ? Number(line.cantCompra) + Number(line.cantQueda)
+        : Number(base.stock);
+      const prevQty = line ? Number(line.cantCompra) : 0;
+      const newQty = Math.max(0, Math.min(total, prevQty + delta));
+      if (!Number.isFinite(total) || newQty === prevQty) return null;
 
-    // Actualiza la cantidad total de ítems en el carrito 
-    const updateCartItemCount = (cartItems) => {
-        let totalItems = cartItems.reduce((total, item) => total + item.cantCompra, 0);
-        setCartItemCount(totalItems);
-
-        let itemCero = cartItems.reduce((total, item) => item.cantidad === 0 && total + item.cantCompra, 0);
-        setCartItemCero(itemCero);
-        console.log("                            .", cartItemCero)
-        console.log("........☺ cart Items ☺..........", cartItemCero)
-    }
-
-    const existCart = (item) => {
-        
-        console.log(' ..... ♥ Dentro de CardContext item: ', item);
-        console.log(' ..... ♥ Dentro de CardContext carts: ', carts);
-
-        /* carts es cada linea de la lista o array de lista y contiene array item */
-        const itemExist = carts.findIndex((cart) => cart.id === item.id );
-
-        return{ 
-            itemObj: carts[itemExist],
-            itemExiste: itemExist
+      const remaining = total - newQty;
+      let next;
+      if (newQty === 0) {
+        next = current.filter((c) => c.id !== base.id);
+      } else {
+        const updated = {
+          ...(line || {}),
+          id: base.id,
+          sabor: base.sabor ?? line?.sabor,
+          precio: base.precio ?? line?.precio,
+          icon: base.icon ?? line?.icon,
+          cantidad: remaining,
+          cantCompra: newQty,
+          cantQueda: remaining,
+          totVentaXhelado: newQty * Number(base.precio ?? line?.precio),
         };
-    }
+        next = line
+          ? current.map((c) => (c.id === base.id ? updated : c))
+          : [...current, updated];
+      }
+      commit(next);
+      return remaining;
+    },
+    [commit],
+  );
 
-    // Calcular el precio total del carrito
-    const calculateTotalPrice = () => {
-        const totalSum = carts.reduce((total, item) => total + (item.precio * item.cantCompra), 0);
-        setTotalPrice(totalSum);
+  const existCart = (item) => {
+    const itemExist = cartsRef.current.findIndex((c) => c.id === item.id);
+    return {
+      itemObj: cartsRef.current[itemExist],
+      itemExiste: itemExist,
     };
+  };
 
-    const handleRemoveItem = (id) => {
-        let itemSeleccionado = carts.find(item => item.id === id);
-        let suma = itemSeleccionado.cantCompra + itemSeleccionado.cantQueda;
+  // Compatibilidad: antes recalculaba el total; ahora es derivado.
+  const calculateTotalPrice = () => {};
 
-        const newCarts = carts.filter(item => item.id !== id);
-        setCarts(newCarts);
-        updateCartItemCount(newCarts);
-    
-        // Llamar a la función `updateHeladoCantidad` después de eliminar un ítem
-        if (updateHeladoCantidadFunc) {
-            updateHeladoCantidadFunc(id, suma);  // Aquí puedes ajustar la cantidad a lo que necesites
-        }
-    };
+  const handleRemoveItem = useCallback(
+    (id) => {
+      const line = cartsRef.current.find((i) => i.id === id);
+      if (!line) return;
+      const suma = line.cantCompra + line.cantQueda;
+      commit(cartsRef.current.filter((i) => i.id !== id));
+      if (updateHeladoCantidadFunc) updateHeladoCantidadFunc(id, suma);
+    },
+    [commit, updateHeladoCantidadFunc],
+  );
 
-    const updateHeladoCantidadContext = (func) => {
-        setUpdateHeladoCantidadFunc(() => func);
-    }
+  const updateHeladoCantidadContext = (func) => {
+    setUpdateHeladoCantidadFunc(() => func);
+  };
 
-    const clearCart = () => {
-        setCarts([]);
-        setTotalPrice(0);
-        setCartItemCount(0);
-        setFechaVentaManual(null);
-        //settoTalItemCompra(0);
-    }
+  const clearCart = useCallback(() => {
+    commit([]);
+    setFechaVentaManual(null);
+  }, [commit]);
 
-    
+  // Se mantiene la función por compatibilidad, pero YA NO se ejecuta al montar:
+  // descartaba el resultado y gastaba una de las 5 conexiones del plan free de MySQL.
+  const fetchHelados = async () => {
+    const response = await fetch(
+      `${process.env.EXPO_PUBLIC_API_URL}/productos/all`,
+      {
+        method: "GET",
+        mode: "cors",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+      },
+    );
+    return response.json();
+  };
 
+  const value = {
+    carts,
+    addToCart,
+    adjustItem,
+    totalPrice,
+    existCart,
+    clearCart,
+    calculateTotalPrice,
+    handleRemoveItem,
+    cartItemCount,
+    updateHeladoCantidadContext,
+    cartItemCero,
+    fetchHelados,
+    fechaVentaManual,
+    setFechaVentaManual,
+  };
 
-    useEffect(() => {
-        // fetchData();
-        fetchHelados();
-    },  
-    [] );
-
-
-
-   // async function fetchHelados() {
-    const fetchHelados = async () => {
-
-        console.log("Esta es fethcData")
-        const response = await fetch(`${process.env.EXPO_PUBLIC_API_URL}/productos/all`, {
-            // const response = await fetch(`http://192.168.1.11:3001/helados`, {
-            // 
-            method: "GET",
-            mode: "cors",
-            headers: {
-                // "x-api-key": "abcdef123456",
-                // 'Access-Control-Allow-Origin': '*',
-                'Content-Type': 'application/json',
-                'Accept': 'application/json'
-            },
-        });
-        const data = await response.json();
-        console.log("Dentro de fetchHelados, Los datos data:  ", data)
-        // console.log("//Los datos:  ", data[0].sabor)
-
-        // const lowQuantityCount = data.filter(helado => helado.cantidad === 1).length;
-        //     setBadgeCount(lowQuantityCount);
-        //     setHelados(data);
-        // console.log('LOS DATOS: '+helados.length);
-    }
-
-
-    const value = {
-        carts,
-        addToCart,
-        totalPrice,
-        existCart,
-        clearCart,
-        calculateTotalPrice,// Recalcula el precio total
-        handleRemoveItem,
-        cartItemCount,
-        updateHeladoCantidadContext,
-        cartItemCero,
-        fetchHelados,
-
-        fechaVentaManual,
-        setFechaVentaManual,
-    };
-    return <CartContext.Provider value={value}>
-                {children}
-            </CartContext.Provider>;
-}
+  return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
+};

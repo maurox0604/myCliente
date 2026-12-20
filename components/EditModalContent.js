@@ -1,3 +1,10 @@
+// client/components/EditModalContent.js  (REEMPLAZA)
+// Cambios:
+//  - Se cierra apenas guarda (antes esperaba un setTimeout de 1.2 s que podía quedar huérfano
+//    si la lista se re-renderizaba => modal "pegado").
+//  - TextInput/ScrollView de react-native (los de gesture-handler fallan dentro de <Modal>).
+//  - Valida campos vacíos (Number("") === 0 pasaba como válido).
+//  - Refresca el catálogo desde el servidor para ver nombre/precio nuevos.
 import { FontAwesome5 } from "@expo/vector-icons";
 import { useContext, useState } from "react";
 import {
@@ -5,12 +12,12 @@ import {
   Text,
   StyleSheet,
   Pressable,
-  Alert,
-  Platform,
   ActivityIndicator,
+  ScrollView,
+  TextInput,
 } from "react-native";
-import { ScrollView, TextInput } from "react-native-gesture-handler";
 import { HeladosContext } from "../context/HeladosContext";
+import { showAlert } from "../utils/dialog";
 
 export default function EditModalContent({
   id,
@@ -24,36 +31,22 @@ export default function EditModalContent({
   const [sabor, setSabor] = useState(_sabor ?? "");
   const [precio, setPrecio] = useState(String(_precio ?? ""));
   const [cantidad, setCantidad] = useState(String(_cantidad ?? ""));
-  const [foto, setFoto] = useState(_icon ?? "");
   const [isSaving, setIsSaving] = useState(false);
   const [focusField, setFocusField] = useState(null);
-  const [guardadoOk, setGuardadoOk] = useState(false);
 
-  const { updateHeladoCantidad, handleSearch } = useContext(HeladosContext);
-
-  const showAlert = (title, msg) => {
-    if (Platform.OS === "web") window.alert(`${title}\n${msg}`);
-    else Alert.alert(title, msg);
-  };
+  const { updateHeladoCantidad, handleSearch, fetchHelados } =
+    useContext(HeladosContext);
 
   const actualizarHelado = async () => {
     if (isSaving) return;
-    if (!sabor.trim()) {
-      showAlert("Error", "El sabor no puede estar vacío");
-      return;
-    }
-    if (isNaN(Number(precio))) {
-      showAlert("Error", "El precio debe ser un número");
-      return;
-    }
-    if (isNaN(Number(cantidad))) {
-      showAlert("Error", "La cantidad debe ser un número");
-      return;
-    }
+    if (!sabor.trim()) return showAlert("Error", "El sabor no puede estar vacío");
+    if (precio.trim() === "" || isNaN(Number(precio)) || Number(precio) < 0)
+      return showAlert("Error", "El precio debe ser un número válido");
+    if (cantidad.trim() === "" || isNaN(Number(cantidad)) || Number(cantidad) < 0)
+      return showAlert("Error", "La cantidad debe ser un número válido");
 
+    setIsSaving(true);
     try {
-      setIsSaving(true);
-
       const response = await fetch(
         `${process.env.EXPO_PUBLIC_API_URL}/productos/update/${id}`,
         {
@@ -63,7 +56,7 @@ export default function EditModalContent({
             nombre: sabor.trim(),
             precio: Number(precio),
             cantidad: Number(cantidad),
-            icon: foto,
+            icon: _icon ?? "",
             id_categoria: _id_categoria,
           }),
         },
@@ -74,82 +67,43 @@ export default function EditModalContent({
         throw new Error(`Error ${response.status}: ${errorText}`);
       }
 
-      updateHeladoCantidad(id, Number(cantidad));
-      handleSearch("");
-
-      // Mostrar confirmación brevemente antes de cerrar
-      setGuardadoOk(true);
-      setTimeout(() => {
-        setGuardadoOk(false);
-        closeEditModal();
-      }, 1200);
+      updateHeladoCantidad?.(id, Number(cantidad));
+      handleSearch?.("");
+      fetchHelados?.();
+      closeEditModal(); // se cierra ya, sin timers
     } catch (error) {
       console.error("Error al actualizar:", error);
       showAlert("Error", "No se pudo guardar. Intenta de nuevo.");
-    } finally {
-      setIsSaving(false);
+      setIsSaving(false); // solo se reactiva si falló: si guardó, el modal ya se cerró
     }
   };
 
   const campos = [
-    {
-      key: "sabor",
-      label: "Sabor",
-      icon: "ice-cream",
-      value: sabor,
-      onChange: setSabor,
-      keyboardType: "default",
-      placeholder: "Nombre del sabor",
-    },
-    {
-      key: "precio",
-      label: "Precio",
-      icon: "dollar-sign",
-      value: precio,
-      onChange: setPrecio,
-      keyboardType: "numeric",
-      placeholder: "0",
-    },
-    {
-      key: "cantidad",
-      label: "Cantidad",
-      icon: "calculator",
-      value: cantidad,
-      onChange: setCantidad,
-      keyboardType: "numeric",
-      placeholder: "0",
-    },
+    { key: "sabor", label: "Sabor", icon: "ice-cream", value: sabor, onChange: setSabor, keyboardType: "default", placeholder: "Nombre del sabor" },
+    { key: "precio", label: "Precio", icon: "dollar-sign", value: precio, onChange: setPrecio, keyboardType: "numeric", placeholder: "0" },
+    { key: "cantidad", label: "Cantidad", icon: "calculator", value: cantidad, onChange: setCantidad, keyboardType: "numeric", placeholder: "0" },
   ];
 
   return (
     <View style={s.container}>
-      {/* HEADER */}
       <View style={s.header}>
         <Text style={s.titulo} numberOfLines={1}>
           ✏️ Editar — {_sabor}
         </Text>
-        <Pressable onPress={closeEditModal} style={s.btnCerrar}>
+        <Pressable onPress={closeEditModal} style={s.btnCerrar} hitSlop={8}>
           <Text style={s.btnCerrarTxt}>✕</Text>
         </Pressable>
       </View>
 
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingBottom: 40 }}
+        contentContainerStyle={{ paddingBottom: 28 }}
       >
-        {/* CAMPOS */}
         {campos.map((c) => (
           <View key={c.key} style={s.campo}>
             <Text style={s.label}>{c.label}</Text>
-            <View
-              style={[s.inputWrap, focusField === c.key && s.inputWrapFocus]}
-            >
-              <FontAwesome5
-                name={c.icon}
-                size={16}
-                color="#e91e63"
-                style={s.icon}
-              />
+            <View style={[s.inputWrap, focusField === c.key && s.inputWrapFocus]}>
+              <FontAwesome5 name={c.icon} size={16} color="#e91e63" style={s.icon} />
               <TextInput
                 value={c.value}
                 onChangeText={c.onChange}
@@ -158,27 +112,17 @@ export default function EditModalContent({
                 keyboardType={c.keyboardType}
                 placeholder={c.placeholder}
                 placeholderTextColor="#bbb"
+                onSubmitEditing={actualizarHelado}
                 style={s.input}
               />
             </View>
           </View>
         ))}
 
-        {/* CONFIRMACIÓN */}
-        {guardadoOk && (
-          <View style={s.successBanner}>
-            <Text style={s.successTxt}>✅ ¡Guardado correctamente!</Text>
-          </View>
-        )}
-
-        {/* BOTÓN GUARDAR */}
         <Pressable
           onPress={actualizarHelado}
           disabled={isSaving || !sabor.trim()}
-          style={[
-            s.btnGuardar,
-            (isSaving || !sabor.trim()) && s.btnGuardarDisabled,
-          ]}
+          style={[s.btnGuardar, (isSaving || !sabor.trim()) && s.btnGuardarDisabled]}
         >
           {isSaving ? (
             <ActivityIndicator color="#fff" />
@@ -192,12 +136,7 @@ export default function EditModalContent({
 }
 
 const s = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#fff",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-  },
+  container: { backgroundColor: "#fff" },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -207,13 +146,7 @@ const s = StyleSheet.create({
     borderBottomWidth: 0.5,
     borderColor: "#eee",
   },
-  titulo: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#222",
-    flex: 1,
-    marginRight: 10,
-  },
+  titulo: { fontSize: 16, fontWeight: "700", color: "#222", flex: 1, marginRight: 10 },
   btnCerrar: {
     width: 32,
     height: 32,
@@ -222,22 +155,9 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  btnCerrarTxt: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#555",
-  },
-  campo: {
-    marginHorizontal: 20,
-    marginTop: 16,
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#888",
-    marginBottom: 6,
-    letterSpacing: 0.5,
-  },
+  btnCerrarTxt: { fontSize: 14, fontWeight: "700", color: "#555" },
+  campo: { marginHorizontal: 20, marginTop: 16 },
+  label: { fontSize: 12, fontWeight: "600", color: "#888", marginBottom: 6, letterSpacing: 0.5 },
   inputWrap: {
     flexDirection: "row",
     alignItems: "center",
@@ -248,34 +168,9 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     height: 50,
   },
-  inputWrapFocus: {
-    borderColor: "#e91e63",
-    backgroundColor: "#fff",
-  },
-  icon: {
-    marginRight: 10,
-    width: 20,
-    textAlign: "center",
-  },
-  input: {
-    flex: 1,
-    fontSize: 16,
-    color: "#222",
-    fontWeight: "500",
-  },
-  successBanner: {
-    marginHorizontal: 20,
-    marginTop: 16,
-    backgroundColor: "#e8f5e9",
-    borderRadius: 10,
-    padding: 12,
-    alignItems: "center",
-  },
-  successTxt: {
-    color: "#2e7d32",
-    fontWeight: "700",
-    fontSize: 14,
-  },
+  inputWrapFocus: { borderColor: "#e91e63", backgroundColor: "#fff" },
+  icon: { marginRight: 10, width: 20, textAlign: "center" },
+  input: { flex: 1, fontSize: 16, color: "#222", fontWeight: "500" },
   btnGuardar: {
     marginHorizontal: 20,
     marginTop: 24,
@@ -285,12 +180,6 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  btnGuardarDisabled: {
-    backgroundColor: "#ccc",
-  },
-  btnGuardarTxt: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "700",
-  },
+  btnGuardarDisabled: { backgroundColor: "#ccc" },
+  btnGuardarTxt: { color: "#fff", fontSize: 16, fontWeight: "700" },
 });

@@ -1,4 +1,7 @@
-import { useRef, useEffect, useState } from "react";
+// client/components/Helado.js  (REEMPLAZA)
+// Sin BottomSheetModal por tarjeta: la pantalla abre UN solo modal compartido.
+// Props nuevas: onAdd(item) y onEdit(item).
+import { memo, useRef, useEffect, useState } from "react";
 import {
   Animated,
   View,
@@ -7,15 +10,12 @@ import {
   Pressable,
   TouchableOpacity,
   Image,
-  Alert,
 } from "react-native";
 import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
-import { BottomSheetModal } from "@gorhom/bottom-sheet";
-import Calculadora from "./Calculadora";
-import EditModalContent from "./EditModalContent";
 import { STOCK_BAJO_UMBRAL } from "../config";
+import { showAlert } from "../utils/dialog";
 
-export default function Helado({
+function Helado({
   id,
   sabor,
   precio,
@@ -26,13 +26,14 @@ export default function Helado({
   columnas,
   onDeleteSuccess,
   id_categoria,
+  onAdd,
+  onEdit,
 }) {
   const [isDeleteActive, setIsDeleteActive] = useState(false);
   const [imageSource, setImageSource] = useState({ uri: icon });
-
-  const editModalRef = useRef(null);
-  const calcModalRef = useRef(null);
   const widthAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => setImageSource({ uri: icon }), [icon]);
 
   useEffect(() => {
     Animated.timing(widthAnim, {
@@ -42,31 +43,21 @@ export default function Helado({
     }).start();
   }, [isDeleteActive]);
 
-  const openEditModal = () => editModalRef.current?.present();
-  const closeEditModal = () => editModalRef.current?.dismiss();
-  const openCalcModal = () => calcModalRef.current?.present();
-  const closeCalcModal = () => calcModalRef.current?.dismiss();
+  const item = { id, sabor, precio, icon, cantidad, id_categoria };
+  const openEditModal = () => onEdit?.(item);
+  const openCalcModal = () => onAdd?.(item);
 
   const handleDelete = async () => {
     try {
       await onDeleteSuccess(id);
       setIsDeleteActive(false);
     } catch (err) {
-      Alert.alert("Error", "No se pudo eliminar");
+      showAlert("Error", "No se pudo eliminar");
     }
   };
 
   const handleImageError = () =>
     setImageSource(require("../assets/images/productoDefault.png"));
-
-  const datosPaCalc = {
-    id,
-    sabor,
-    cantidad,
-    icon,
-    precio,
-    closeCartModal: closeCalcModal,
-  };
 
   const isEmpty = cantidad === 0;
   const isLowStock = cantidad > 0 && cantidad < STOCK_BAJO_UMBRAL;
@@ -137,22 +128,6 @@ export default function Helado({
             />
           </Pressable>
         )}
-
-        {/* Modales */}
-        <BottomSheetModal ref={calcModalRef} snapPoints={["80%"]}>
-          <Calculadora datosPaCalc={datosPaCalc} />
-        </BottomSheetModal>
-        <BottomSheetModal ref={editModalRef} snapPoints={["95%", "90%"]}>
-          <EditModalContent
-            id={id}
-            _icon={icon}
-            _sabor={sabor}
-            _precio={precio}
-            _cantidad={cantidad}
-            _id_categoria={id_categoria}
-            closeEditModal={closeEditModal}
-          />
-        </BottomSheetModal>
       </TouchableOpacity>
     );
   }
@@ -228,25 +203,11 @@ export default function Helado({
           </Pressable>
         </Animated.View>
       )}
-
-      {/* Modales */}
-      <BottomSheetModal ref={calcModalRef} snapPoints={["80%"]}>
-        <Calculadora datosPaCalc={datosPaCalc} />
-      </BottomSheetModal>
-      <BottomSheetModal ref={editModalRef} snapPoints={["95%", "90%"]}>
-        <EditModalContent
-          id={id}
-          _icon={icon}
-          _sabor={sabor}
-          _precio={precio}
-          _cantidad={cantidad}
-          _id_categoria={id_categoria}
-          closeEditModal={closeEditModal}
-        />
-      </BottomSheetModal>
     </TouchableOpacity>
   );
 }
+
+export default memo(Helado);
 
 const styles = StyleSheet.create({
   // ── MODO LISTA ──
